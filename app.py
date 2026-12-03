@@ -1,5 +1,8 @@
 import streamlit as st
 
+from ai.assistant import PawPalAssistant
+from ai.guardrails import is_critical
+from ai.llm_client import make_client
 from pawpal_system import Owner, Pet, Scheduler, Task
 
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
@@ -37,7 +40,97 @@ with st.container(border=True):
         if start is not None:
             owner.day_start = start.strftime("%H:%M")
 
-pets_tab, tasks_tab, schedule_tab = st.tabs(["Pets", "Tasks", "Today's schedule"])
+assistant_tab, pets_tab, tasks_tab, schedule_tab = st.tabs(
+    ["🤖 Assistant", "Pets", "Tasks", "Today's schedule"])
+
+# =====================================================================
+# Assistant tab: plain-English request -> checked proposal -> owner confirms
+# =====================================================================
+if "llm_client" not in st.session_state:
+    st.session_state.llm_client = make_client()
+
+with assistant_tab:
+    assistant = PawPalAssistant(owner, st.session_state.llm_client)
+    if st.session_state.llm_client is None:
+        st.info("The AI assistant is off because no ANTHROPIC_API_KEY is set. "
+                "Everything else in PawPal+ still works.")
+
+    if "assistant_flash" in st.session_state:
+        st.success(st.session_state.pop("assistant_flash"))
+
+    with st.form("assistant_form", clear_on_submit=True):
+        request = st.text_area(
+            "Tell PawPal+ what your pets need",
+            placeholder="Mochi needs a heartworm pill every morning at 8 and a "
+                        "30 minute walk at 7:30. I already cleaned Luna's litter box.",
+            height=90)
+        if st.form_submit_button("Ask PawPal+"):
+            with st.spinner("Thinking..."):
+                st.session_state.proposal = assistant.handle(request)
+
+    result = st.session_state.get("proposal")
+    if result is not None:
+        st.markdown(f"**You asked:** {result.request}")
+        if result.status != "proposal":
+            show = st.error if result.status == "blocked" else st.warning
+            show(result.message)
+            for error in result.errors:
+                st.caption(f"Rejected: {error}")
+        else:
+            if result.summary:
+                st.markdown(f"**I understood:** {result.summary}")
+            rows = []
+            for action in result.actions:
+                if action.type == "add_pet":
+                    rows.append({"Change": "Add pet", "Pet": action.pet,
+                                 "Details": action.species})
+                elif action.type == "complete_task":
+                    rows.append({"Change": "Mark done", "Pet": action.pet,
+                                 "Details": action.title})
+                else:
+                    t = action.task
+                    rows.append({
+                        "Change": "Add task", "Pet": action.pet,
+                        "Details": (f"{'🔒 ' if t.critical else ''}{t.title}, "
+                                    f"{t.duration_minutes} min, {t.priority}, "
+                                    f"{t.time or 'any time'}, {t.frequency}")})
+            st.table(rows)
+            for note in result.assumptions:
+                st.caption(f"Assumed: {note}")
+            for error in result.errors:
+                st.warning(f"Not included: {error}")
+            for warning in result.new_conflicts:
+                st.warning(f"Conflict: {warning}")
+            for warning in result.plan_warnings:
+                st.warning(warning)
+            use_suggestions = False
+            if result.suggestions:
+                for s in result.suggestions:
+                    st.info(f"Suggestion: move {s.pet}'s '{s.title}' from {s.old_time} "
+                            f"to {s.new_time}. {s.reason}")
+                use_suggestions = st.checkbox("Use the suggested times", value=True)
+
+            col1, col2 = st.columns(2)
+            if col1.button("✅ Apply these changes", type="primary"):
+                log = assistant.apply(result, use_suggestions=use_suggestions)
+                st.session_state.assistant_flash = " ".join(log)
+                del st.session_state.proposal
+                st.rerun()
+            if col2.button("Discard"):
+                del st.session_state.proposal
+                st.rerun()
+
+        with st.expander("How the assistant decided"):
+            st.markdown(
+                "The AI model only interprets your request. Every proposed change is "
+                "checked by PawPal+'s rules (valid times and durations, known pets, "
+                "medication and feeding always marked critical), then tried on a copy "
+                "of your schedule to look for conflicts. Nothing changes until you "
+                "click Apply.")
+            for step in result.trace:
+                st.markdown(f"- {step}")
+            if any(result.tokens):
+                st.caption(f"Tokens used: {result.tokens[0]} in, {result.tokens[1]} out")
 
 # =====================================================================
 # Pets tab: Owner.add_pet()
@@ -101,6 +194,9 @@ with tasks_tab:
                                           value=None, step=900)
             with col2:
                 frequency = st.selectbox("Repeats", ["daily", "weekly", "once"])
+            critical = st.checkbox(
+                "Critical (medication or feeding: never skipped). Set automatically "
+                "for titles like 'pill' or 'breakfast'.")
 
             if st.form_submit_button("Add task"):
                 if not task_title.strip():
@@ -113,6 +209,7 @@ with tasks_tab:
                             priority=priority,
                             time=preferred.strftime("%H:%M") if preferred else None,
                             frequency=frequency,
+                            critical=critical or is_critical(task_title),
                         )
                         owner.get_pet(pet_choice).add_task(task)
                         st.session_state.flash = f"Added '{task.title}' for {pet_choice}."
@@ -165,7 +262,7 @@ with tasks_tab:
                     "Due": task.due_date.strftime("%a %b %d"),
                     "Time": task.time or "Any time",
                     "Pet": pet.name,
-                    "Task": task.title,
+                    "Task": f"{'🔒 ' if task.critical else ''}{task.title}",
                     "Minutes": task.duration_minutes,
                     "Priority": PRIORITY_LABELS[task.priority],
                     "Repeats": task.frequency,
@@ -205,12 +302,15 @@ with schedule_tab:
                 + "\n".join(f"- {warning}" for warning in conflicts)
             )
 
+        for warning in scheduler.warnings:
+            st.error(f"⚠️ {warning}")
+
         if plan:
             st.table([
                 {
                     "Time": f"{entry.start_time} - {entry.end_time}",
                     "Pet": entry.pet.name,
-                    "Task": entry.task.title,
+                    "Task": f"{'🔒 ' if entry.task.critical else ''}{entry.task.title}",
                     "Priority": PRIORITY_LABELS[entry.task.priority],
                     "Why": entry.reason,
                 }
@@ -224,12 +324,14 @@ with schedule_tab:
                 + "\n".join(f"- {pet.name}: {task.title} ({reason})"
                             for pet, task, reason in scheduler.skipped)
             )
-        elif not conflicts:
+        elif not conflicts and not scheduler.warnings:
             st.success("Everything fits, with no time conflicts. You're all set! 🐾")
 
         with st.expander("How PawPal+ built this plan"):
             st.markdown(
-                "Tasks are placed from your day's start time, highest priority first. "
+                "Tasks are placed from your day's start time. Critical tasks "
+                "(🔒 medication and feeding) go first and are never skipped, then the "
+                "highest priority. "
                 "Within the same priority, earlier preferred times go first, then "
                 "shorter tasks. Tasks that don't fit in your remaining minutes are "
                 "skipped, and recurring tasks due on later days are left out."
