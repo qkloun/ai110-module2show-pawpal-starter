@@ -1,0 +1,13 @@
+flowchart TD
+    A[Owner types a request] --> B{Input guardrail<br/>medical or dosing question?}
+    B -- yes --> V[Reply: contact your vet<br/>model is never called]
+    B -- no --> C[Build context<br/>pets + today's open tasks]
+    C --> R[(Retrieve top 2 pet-care notes<br/>local keyword search)]
+    R --> D[One Claude Haiku call<br/>forced structured reply]
+    D --> E{Output guardrail<br/>schema, Task validation,<br/>known pets, critical tasks}
+    E -- rejected items --> X[Shown as 'Not included' with reason]
+    E -- valid actions --> F[Dry run on a copy<br/>real Scheduler: conflicts, plan, budget]
+    F --> G[Suggest free time slots<br/>least important task moves first]
+    G --> H{Owner reviews proposal<br/>Apply or Discard}
+    H -- Apply --> I[Changes saved to real schedule]
+    H -- Discard --> J[Nothing changes]
