@@ -33,6 +33,7 @@ class Task:
     frequency: str = "daily"       # "daily", "weekly", or "once"
     completed: bool = False
     due_date: date = field(default_factory=date.today)
+    critical: bool = False         # medication/feeding: never dropped from the plan
 
     def __post_init__(self) -> None:
         """Normalize priority and reject invalid task values."""
@@ -143,6 +144,7 @@ class Scheduler:
         self.today = today or date.today()
         self.plan: list[ScheduledTask] = []
         self.skipped: list[tuple[Pet, Task, str]] = []
+        self.warnings: list[str] = []
 
     def get_pending_tasks(self) -> list[tuple[Pet, Task]]:
         """Ask the owner for all tasks, keeping unfinished ones due today or earlier."""
@@ -150,12 +152,13 @@ class Scheduler:
                 if task.is_due(self.today)]
 
     def sort_tasks(self, pairs: list[tuple[Pet, Task]]) -> list[tuple[Pet, Task]]:
-        """Order by priority (high first), then preferred time, then shorter duration."""
-        def key(pair: tuple[Pet, Task]) -> tuple[int, int, int]:
+        """Order critical first, then priority (high first), preferred time, shorter duration."""
+        def key(pair: tuple[Pet, Task]) -> tuple[bool, int, int, int]:
             """Build the sort key for one (pet, task) pair."""
             _, task = pair
             preferred = to_minutes(task.time) if task.time else 24 * 60
-            return (-task.priority_score(), preferred, task.duration_minutes)
+            return (not task.critical, -task.priority_score(), preferred,
+                    task.duration_minutes)
         return sorted(pairs, key=key)
 
     def sort_by_time(self, pairs: list[tuple[Pet, Task]] | None = None
@@ -202,18 +205,26 @@ class Scheduler:
 
     def build_daily_plan(self) -> list[ScheduledTask]:
         """Fit tasks into the owner's available time, most important first."""
-        self.plan, self.skipped = [], []
+        self.plan, self.skipped, self.warnings = [], [], []
         remaining = self.owner.available_minutes
         clock = to_minutes(self.owner.day_start)
 
         for pet, task in self.sort_tasks(self.get_pending_tasks()):
-            if task.duration_minutes > remaining:
+            if task.duration_minutes > remaining and not task.critical:
                 self.skipped.append((
                     pet, task,
-                    f"needs {task.duration_minutes} min but only {remaining} min left",
+                    f"needs {task.duration_minutes} min but only {max(remaining, 0)} min left",
                 ))
                 continue
+            if task.duration_minutes > remaining:
+                # Guardrail: critical care is never dropped, even when over budget
+                self.warnings.append(
+                    f"{pet.name}'s '{task.title}' is critical, so it was kept even though "
+                    f"it goes {task.duration_minutes - max(remaining, 0)} min over your "
+                    f"available time.")
             reason = f"{task.priority} priority"
+            if task.critical:
+                reason = "critical care (never skipped), " + reason
             if task.time:
                 reason += f", preferred around {task.time}"
             self.plan.append(ScheduledTask(to_hhmm(clock), pet, task, reason))
@@ -254,6 +265,8 @@ class Scheduler:
                 f"  {entry.start_time}-{entry.end_time}  {entry.pet.name}: "
                 f"{entry.task.title} ({entry.task.duration_minutes} min) - {entry.reason}"
             )
+        for warning in self.warnings:
+            lines.append(f"WARNING: {warning}")
         if self.skipped:
             lines.append("Skipped:")
             for pet, task, reason in self.skipped:
