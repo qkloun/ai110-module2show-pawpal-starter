@@ -1,25 +1,23 @@
 classDiagram
-    %% PawPal+ final UML: matches pawpal_system.py
+    direction LR
 
     class Owner {
         +str name
         +int available_minutes
         +str day_start
-        +List~Pet~ pets
-        +add_pet(pet: Pet) None
-        +get_pet(name: str) Optional~Pet~
-        +get_all_tasks() List~tuple~
+        +list~Pet~ pets
+        +add_pet(pet)
+        +get_pet(name) Pet
+        +get_all_tasks() list
     }
-
     class Pet {
         +str name
         +str species
-        +List~Task~ tasks
-        +add_task(task: Task) None
-        +remove_task(title: str) bool
-        +get_pending_tasks() List~Task~
+        +list~Task~ tasks
+        +add_task(task)
+        +remove_task(title) bool
+        +get_pending_tasks() list~Task~
     }
-
     class Task {
         +str title
         +int duration_minutes
@@ -28,12 +26,12 @@ classDiagram
         +str frequency
         +bool completed
         +date due_date
-        +mark_complete() None
-        +is_due(on: date) bool
-        +next_occurrence() Optional~Task~
+        +bool critical
+        +mark_complete()
+        +is_due(on) bool
+        +next_occurrence() Task
         +priority_score() int
     }
-
     class ScheduledTask {
         +str start_time
         +Pet pet
@@ -41,26 +39,65 @@ classDiagram
         +str reason
         +end_time() str
     }
-
     class Scheduler {
         +Owner owner
         +date today
-        +List~ScheduledTask~ plan
-        +List~tuple~ skipped
-        +get_pending_tasks() List~tuple~
-        +sort_tasks(pairs) List~tuple~
-        +sort_by_time(pairs) List~tuple~
-        +filter_tasks(pet_name, completed) List~tuple~
-        +detect_conflicts() List~str~
-        +build_daily_plan() List~ScheduledTask~
-        +complete_task(pet_name: str, title: str) Optional~Task~
+        +list~ScheduledTask~ plan
+        +list skipped
+        +list~str~ warnings
+        +get_pending_tasks()
+        +sort_tasks(pairs)
+        +sort_by_time(pairs)
+        +filter_tasks(pet_name, completed)
+        +detect_conflicts() list~str~
+        +build_daily_plan() list~ScheduledTask~
+        +complete_task(pet_name, title) Task
         +explain_plan() str
     }
 
-    Owner "1" o-- "*" Pet : has
-    Pet "1" *-- "*" Task : has
-    Scheduler --> Owner : reads tasks via get_all_tasks()
-    Scheduler "1" *-- "*" ScheduledTask : builds plan of
-    ScheduledTask --> Pet : for
-    ScheduledTask --> Task : schedules
-    Task ..> Task : next_occurrence() creates
+    class PawPalAssistant {
+        +Owner owner
+        +client
+        +KnowledgeBase knowledge
+        +handle(message) AssistantResult
+        +apply(result, use_suggestions) list~str~
+    }
+    class AssistantResult {
+        +str status
+        +str summary
+        +list~ValidatedAction~ actions
+        +list~str~ errors
+        +list~str~ new_conflicts
+        +list~Suggestion~ suggestions
+        +list~str~ sources
+        +list~str~ trace
+    }
+    class Guardrails {
+        <<module>>
+        +check_message(text) InputCheck
+        +is_critical(title) bool
+        +validate_actions(proposal, owner) ValidationResult
+    }
+    class KnowledgeBase {
+        +list~Note~ notes
+        +search(query, species, k) list~Note~
+    }
+    class AnthropicClient {
+        +str model
+        +propose(system, user) LLMResponse
+    }
+    class FakeClient {
+        +propose(system, user) LLMResponse
+    }
+
+    Owner "1" o-- "*" Pet
+    Pet "1" o-- "*" Task
+    Scheduler --> Owner : reads tasks
+    Scheduler ..> ScheduledTask : builds
+    PawPalAssistant --> Owner
+    PawPalAssistant --> Guardrails : checks input and output
+    PawPalAssistant --> KnowledgeBase : retrieves notes
+    PawPalAssistant --> AnthropicClient : one call per request
+    PawPalAssistant ..> Scheduler : dry run on a copy
+    PawPalAssistant ..> AssistantResult : returns
+    FakeClient ..|> AnthropicClient : same interface (tests)

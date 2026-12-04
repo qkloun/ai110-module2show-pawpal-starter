@@ -1,7 +1,10 @@
+from datetime import datetime
+
 import streamlit as st
 
 from ai.assistant import PawPalAssistant
 from ai.guardrails import is_critical
+from ai.knowledge import KnowledgeBase
 from ai.llm_client import make_client
 from pawpal_system import Owner, Pet, Scheduler, Task
 
@@ -36,7 +39,9 @@ with st.container(border=True):
             value=owner.available_minutes, step=5,
         ))
     with col3:
-        start = st.time_input("Day starts at", value=None, step=900)
+        start = st.time_input(
+            "Day starts at", step=900,
+            value=datetime.strptime(owner.day_start, "%H:%M").time())
         if start is not None:
             owner.day_start = start.strftime("%H:%M")
 
@@ -48,9 +53,12 @@ assistant_tab, pets_tab, tasks_tab, schedule_tab = st.tabs(
 # =====================================================================
 if "llm_client" not in st.session_state:
     st.session_state.llm_client = make_client()
+if "knowledge" not in st.session_state:
+    st.session_state.knowledge = KnowledgeBase()
 
 with assistant_tab:
-    assistant = PawPalAssistant(owner, st.session_state.llm_client)
+    assistant = PawPalAssistant(owner, st.session_state.llm_client,
+                                knowledge=st.session_state.knowledge)
     if st.session_state.llm_client is None:
         st.info("The AI assistant is off because no ANTHROPIC_API_KEY is set. "
                 "Everything else in PawPal+ still works.")
@@ -97,6 +105,8 @@ with assistant_tab:
             st.table(rows)
             for note in result.assumptions:
                 st.caption(f"Assumed: {note}")
+            if result.sources:
+                st.caption("📚 Pet-care notes used: " + ", ".join(result.sources))
             for error in result.errors:
                 st.warning(f"Not included: {error}")
             for warning in result.new_conflicts:
@@ -129,6 +139,10 @@ with assistant_tab:
                 "click Apply.")
             for step in result.trace:
                 st.markdown(f"- {step}")
+            for note in st.session_state.knowledge.notes:
+                if note.title in result.sources:
+                    st.markdown(f"**📚 {note.title}**")
+                    st.caption(note.text)
             if any(result.tokens):
                 st.caption(f"Tokens used: {result.tokens[0]} in, {result.tokens[1]} out")
 
