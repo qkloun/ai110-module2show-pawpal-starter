@@ -105,6 +105,56 @@ python assistant_demo.py                         # three example requests
 python assistant_demo.py "Walk Mochi at 6pm"     # your own request
 ```
 
+Real output from a run with Claude Haiku on Dec 4, 2026. The model uses the retrieved medication note to set the pill as one-time, the dry run catches the clash with the existing 07:30 walk, and a free slot is suggested:
+
+```
+================================================================
+REQUEST: Mochi needs his heartworm pill at 8 and a 15 minute play session at 7:45
+================================================================
+Understood: Add a heartworm pill for Mochi at 08:00 and a 15-minute play session for Mochi at 07:45.
+Proposed changes:
+  + Mochi: Heartworm pill, 5 min, high, 08:00, once  [critical]
+  + Mochi: Play session, 15 min, medium, 07:45, daily
+  assumed: Heartworm pill: 5 min, from Giving medication on schedule (pill). Set as once because heartworm preventives are usually monthly; PawPal+ can only repeat daily or weekly, so this is a one-time task on the day it is due. If it is a daily prescription, tell me and I'll change it to daily.
+  assumed: Play session: 15 min as requested by owner; daily assumed for a routine.
+  conflict: Mochi's 'Morning walk' (07:30-08:00) overlaps Mochi's 'Play session' (07:45-08:00) [same pet]
+  suggestion: move Mochi's 'Play session' 07:45 -> 08:05
+Notes used: Giving medication on schedule
+How it decided:
+  - Input check: ok
+  - Context: 2 pet(s) and their open tasks.
+  - Retrieved notes: Giving medication on schedule (score 6.0)
+  - Model (claude-haiku-5-5) proposed 2 action(s).
+  - Validation: 2 accepted, 0 rejected.
+  - Dry run: 1 new conflict(s), 0 plan warning(s).
+  - Suggested 1 new time(s) to avoid conflicts.
+Tokens: 1840 in, 363 out
+Applied: Added 'Heartworm pill' for Mochi.
+Applied: Added 'Play session' for Mochi.
+
+Daily plan for Jordan (60 of 90 min used):
+  07:00-07:05  Mochi: Heartworm pill (5 min) - critical care (never skipped), high priority, preferred around 08:00
+  07:05-07:35  Mochi: Morning walk (30 min) - high priority, preferred around 07:30
+  07:35-07:50  Mochi: Play session (15 min) - medium priority, preferred around 08:05
+  07:50-08:00  Luna: Clean litter box (10 min) - medium priority, preferred around 09:00
+```
+
+The final plan also shows a known limitation: the planner places tasks back to back from the day's start (07:00), so tasks don't land at their preferred times. See [Limitations](#️-limitations).
+
+A vague boredom request, answered from the retrieved cat play note:
+
+```
+================================================================
+REQUEST: Luna seems bored lately, can you add something to help?
+================================================================
+Understood: Add a daily play session for Luna, the cat, to help with boredom, following the cat play note.
+Proposed changes:
+  + Luna: Play session (wand toy), 15 min, medium, 18:00, daily
+  assumed: Play session (wand toy): 15 min, from Play and enrichment for cats (short daily sessions, most playful in the evening, so 18:00 chosen). Owner did not specify a time or duration.
+Notes used: Play and enrichment for cats
+Tokens: 1771 in, 220 out
+```
+
 A medical question, which is blocked before the model is called (this output is the same with or without an API key):
 
 ```
