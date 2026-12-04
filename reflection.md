@@ -82,54 +82,30 @@ The most important thing I learned is that I have to be the lead architect when 
 
 ## 6. Extending PawPal+ into an Applied AI System
 
-**a. What I built and why**
+**a. What I built**
 
-For the final project I extended PawPal+ instead of my music recommender or the ByteBites backend. PawPal+ had the most complete base (a working Streamlit UI, logic separated into `pawpal_system.py`, and tests), and pet care has real stakes like missed medication, which gave the AI features a clear purpose. I added a plain-English assistant, retrieval from a small set of pet-care notes, a conflict check that suggests free time slots, "critical" tasks that can never be skipped, guardrails before and after the model, and an evaluation script.
+I picked PawPal+ for the final project because it already had a solid base (a working UI, separate logic, and tests), and missed medication is a real problem worth solving. I added an assistant that understands plain-English requests, a small set of pet-care notes it can look things up in, conflict fixes that suggest free time slots, "critical" tasks that can't be skipped, and guardrails before and after the model.
 
-The main design decision was **"the AI interprets, the rules decide."** Claude only turns a request into proposed actions. Validation, conflict detection, planning and protecting medication are all done by my tested Python code, and nothing changes until the owner clicks Apply. I chose this because a language model can misread a request, but my scheduler's behavior is something I can test and explain.
+My main rule was "the AI interprets, the rules decide." Claude only proposes changes. My tested code checks them, and nothing is saved until the owner clicks Apply. I wanted the parts that matter most, like keeping medication in the plan, to depend on code I could test, not on the model getting it right.
 
-**b. How I used AI during development**
+**b. How I used AI**
 
-I used Claude throughout the project:
-- **Choosing the project:** I gave it the assignment goals and my three earlier projects and compared them against the requirements.
-- **Planning the scope:** it proposed six possible features, and I narrowed them down to fit a two-day deadline.
-- **Writing the code and tests:** it generated the modules and tests, and the end-to-end Streamlit checks.
-- **Documentation:** the README, the architecture diagrams, and this evaluation write-up.
+I used Claude for most of the project: comparing my three old projects against the assignment, narrowing six feature ideas down to what fit in two days, writing the code and tests, and drafting the documentation. I chose a small model (Claude Haiku) to keep costs low, and each request ended up using about 2,000 tokens.
 
-I chose the Anthropic API with a small model (Claude Haiku) to keep token costs low. The design uses one model call per request and forces a structured reply, so there's no free text to decode. Each request in the live evaluation used about 1,760 input and 230 output tokens.
+**c. What I accepted and what I changed**
 
-**c. Suggestions I accepted, and ones I revised**
+I accepted the idea of stopping medical questions before they ever reach the model. If someone says their pet is vomiting, PawPal+ just tells them to call a vet. I liked that this doesn't depend on the AI behaving well. I also accepted using a fake model in the tests, so all 79 tests run for free and give the same result every time.
 
-Accepted:
-- **Blocking medical questions before the model is called.** A question about vomiting or dosing gets a fixed "contact your vet" reply. I liked that this doesn't depend on the model behaving well.
-- **Using a fake model in tests.** All 79 tests run without an API key and give the same result every time.
-- **Local keyword retrieval instead of an embeddings API.** It costs nothing and is easy to explain.
+Two pieces of AI-written code had to be fixed. The first version of the conflict fix moved *both* tasks when two new tasks clashed, and they ended up overlapping again. A test caught it, and now only the less important task moves. The note search also mixed up cats and dogs, because it didn't recognize "Luna's" as Luna. The offline evaluation made that obvious. Neither bug was something I would have spotted just by reading the code. Earlier in the project (section 3b), I also rejected a "cleaner" version of my conflict check because mine was easier to verify.
 
-Revised, because testing showed problems:
-- **Conflict suggestions that created new conflicts.** The first version of the conflict fix moved *both* tasks when two new tasks clashed with each other, and the moved times overlapped again. An end-to-end test of the app caught it. The fix moves one task at a time, least important first, and rechecks after each move, so medication keeps its requested time. A regression test checks that the fixed schedule has no conflicts.
-- **Retrieval returning the wrong notes.** The offline evaluation showed that "Luna's" wasn't recognized as Luna, so cat requests pulled in dog notes, and filler words like "add" matched unrelated notes. Both were fixed, and every case in the evaluation now retrieves notes for the right species (one mismatch remains: "training" for an adult dog still pulls in the puppy note).
-- **A wrong claim in my own README.** It said there were 22 tests, but the test file had 9. The extension added the missing tests, so the README's numbers are now accurate.
+**d. What the results taught me**
 
-In section 3b, I also described rejecting a shorter `itertools.combinations` version of `detect_conflicts()` because my original was easier to verify.
+The live evaluation passed all 24 cases, but the details were more interesting than the score. The model made the heartworm pill a one-time task because my notes say heartworm medicine is usually monthly, which showed me my original demo had it wrong. When I asked for "gentler walks" for an old dog, it added a second walk instead of shortening the existing one, because it has no way to edit tasks. I also realized 24/24 doesn't prove much when I wrote all 24 cases myself.
 
-**d. What the evaluation showed**
+**e. Limitations and next steps**
 
-The live evaluation passed all 24 cases. The details were more interesting than the score:
-- **Retrieval changed the model's answer.** It made the heartworm pill a one-time task instead of a daily one, because the retrieved note says many heartworm preventives are monthly. My original demo had treated it as daily, which was a mistake in my own data.
-- **The guardrail overrode the model.** A "low priority" dinner still came out as a critical, high-priority task.
-- **Some answers passed but weren't ideal.** A request for "gentler walks" for an older dog added a new walk at the same time as the existing one, instead of shortening it. The assistant has no way to edit tasks, so adding was the only option.
+The biggest gap is that the planner still lines tasks up from the start of the day instead of at their preferred times, so a suggested time isn't where the task actually ends up. Next, I'd make the planner use preferred times and let the assistant edit and delete tasks. The guardrails rely on keywords, so an oddly worded health question could slip through. There's also no monthly repeat, and data isn't saved between sessions.
 
-I also learned to be careful about what a perfect score means. I wrote the 24 cases myself and ran them once, so 24/24 shows the system works on typical requests, not that it's always right.
+**f. Takeaway**
 
-**e. Limitations and future improvements**
-
-- **No editing or removing tasks.** The assistant can only add pets, add tasks and complete tasks. Adding edit and remove actions, each with confirmation, would fix the "gentler walks" problem.
-- **The planner ignores preferred times.** It places tasks back to back from the start of the day, so a suggested time isn't where the task actually lands in the plan. Scheduling tasks at their preferred times is the most important next step.
-- **The guardrails rely on keywords.** They can miss a health question worded in an unexpected way and can block a harmless request that mentions a symptom. A second check by the model, or a broader classifier, would help.
-- **Retrieval only matches exact keywords**, not synonyms, and the notes are general guidance I wrote, not veterinary sources.
-- **No monthly repeat** for preventives, and **no saving data** between sessions.
-- **A small evaluation set.** A larger set written by other people, run several times, would give a more honest measure of reliability.
-
-**f. Key takeaway**
-
-Working on the AI extension reinforced what I learned in the original project: AI makes building fast, but tests and evaluations are what make the result trustworthy. Two real bugs in AI-generated code were caught by tests and the offline evaluation, not by reading the code. Designing the system so the model can only *propose* changes, with tested rules deciding everything else, is what let me trust it.
+AI made it possible to build all of this in two days, but the tests and evaluations are what let me trust it. The design choice I'm happiest with is that the model can only suggest changes, and my own rules make the final call.
